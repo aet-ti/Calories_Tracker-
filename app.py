@@ -1,13 +1,17 @@
 """Chai & Calories - a Pakistani-food calorie tracker (Streamlit + Groq)."""
 import html
 import json
+import re
+import urllib.parse
+import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="Chai & Calories", page_icon="☕", layout="wide")
+st.set_page_config(page_title="Chai & Calories", page_icon="☕", layout="wide", initial_sidebar_state="collapsed")
 S = st.session_state
 
 # ───────────────────────── Constants ─────────────────────────
@@ -110,6 +114,59 @@ def emo(name):
     return next((e for k, e in EMOJI if k in n), "🍽️")
 
 
+# Real photos: the lead image of each food's Wikipedia article (free to use), fetched once and cached.
+# To change a photo, edit the article title here (or paste a photo link on a custom food).
+WIKI = {
+    "Roti (whole wheat)": "Roti", "Phulka": "Chapati", "Naan": "Naan", "Paratha (plain)": "Paratha",
+    "Aloo paratha": "Aloo paratha", "Puri": "Puri (food)", "Boiled rice (chawal)": "Cooked rice",
+    "Chicken biryani": "Biryani", "Vegetable pulao": "Pilaf", "Daal masoor": "Dal", "Daal chana": "Chana dal",
+    "Daal mash": "Urad dal", "Chicken karahi": "Karahi", "Chicken salan": "Chicken curry", "Beef salan": "Curry",
+    "Mutton curry": "Mutton curry", "Aloo gosht": "Aloo gosht", "Nihari": "Nihari", "Haleem": "Haleem",
+    "Chana masala (chole)": "Chana masala", "Aloo gobi": "Aloo gobi", "Aloo matar": "Aloo matar",
+    "Bhindi (okra)": "Okra", "Palak paneer": "Palak paneer", "Seekh kebab": "Seekh kebab",
+    "Chapli kebab": "Chapli kebab", "Shami kebab": "Shami kebab", "Chicken tikka": "Chicken tikka",
+    "Chicken shawarma roll": "Shawarma", "Plain yogurt (dahi)": "Yogurt", "Raita": "Raita",
+    "Sweet lassi": "Lassi", "Chai (doodh patti, 1 tsp sugar)": "Masala chai", "Milk (full cream)": "Milk",
+    "Egg (boiled)": "Boiled egg", "Omelette (2 eggs, oil)": "Omelette", "Oats with milk": "Oatmeal",
+    "Samosa (fried)": "Samosa", "Pakora": "Pakora", "Chana chaat": "Chaat", "Fruit chaat": "Fruit salad",
+    "Banana": "Banana", "Apple": "Apple", "Mango": "Mango", "Dates (khajoor)": "Date (fruit)", "Kheer": "Kheer",
+    "Gulab jamun": "Gulab jamun", "Suji halwa": "Halva", "Jalebi": "Jalebi", "Roasted chana": "Chickpea",
+    "Peanuts (roasted)": "Peanut", "Tea biscuits": "Biscuit", "Salad (cucumber, tomato, onion)": "Salad",
+    "Nimbu pani (sweet)": "Lemonade",
+}
+
+
+@st.cache_resource
+def img_store():
+    return {}
+
+
+def _fetch(title):
+    try:
+        url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(title.replace(" ", "_"))
+        req = urllib.request.Request(url, headers={"User-Agent": "ChaiCalories/1.0 (Streamlit app)"})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            d = json.load(r)
+        src = (d.get("thumbnail") or {}).get("source")
+        return None if d.get("type") == "disambiguation" or not src else re.sub(r"/\d+px-", "/500px-", src)
+    except Exception:
+        return None
+
+
+def load_photos(foods):
+    """Fetch (in parallel) any photos not cached yet."""
+    store = img_store()
+    todo = list(dict.fromkeys(WIKI[f["name"]] for f in foods if f["name"] in WIKI and WIKI[f["name"]] not in store))
+    if todo:
+        with ThreadPoolExecutor(8) as ex:
+            for t, u in zip(todo, ex.map(_fetch, todo)):
+                store[t] = u
+
+
+def photo(f):
+    return f.get("img") or img_store().get(WIKI.get(f["name"], ""))
+
+
 KEYS = ["name", "portion", "grams", "kcal", "p", "c", "f"]
 BASE_FOODS = []
 for line in RAW_FOODS.splitlines():
@@ -125,6 +182,7 @@ S.setdefault("profile", None)
 S.setdefault("step", 0)
 S.setdefault("done", False)
 S.setdefault("sel", None)
+S.setdefault("meal", "Breakfast")
 S.setdefault("more", False)
 S.setdefault("pf", dict(age=30, sex="Male", preg=False, unit="cm", height=170.0, ft=5, inch=7.0,
                         weight=70.0, act=list(ACTIVITY)[1], goal=list(GOALS)[0]))
@@ -182,12 +240,9 @@ def coach_tip(summary):
         return FALLBACK_TIP
 
 
-# ───────────────────────── Sidebar ─────────────────────────
+# ───────────────────────── Sidebar (backup) ─────────────────────────
 with st.sidebar:
-    st.markdown("### ☕ Chai & Calories")
-    dark = st.toggle("🌙 Dark mode", value=False)
-    day = st.date_input("Day to view / log", value=dt.date.today(), key="day")
-    st.markdown("---")
+    st.markdown("### Backup")
     st.caption("Your data lives in this browser session. Download a backup to keep it.")
     st.download_button("⬇️ Download backup", json.dumps({"log": S.log, "custom": S.custom}),
                        file_name="chai_calories_backup.json", mime="application/json")
@@ -201,55 +256,111 @@ with st.sidebar:
         except Exception:
             st.warning("That file could not be read.")
 
+# ───────────────────────── Header ─────────────────────────
+hc1, hc2, hc3 = st.columns([2.2, 1.6, 1.2], vertical_alignment="center")
+hc1.markdown('<div class="brand">☕ Chai <span>&amp;</span> Calories</div>', unsafe_allow_html=True)
+day = hc2.date_input("Day", value=dt.date.today(), key="day", label_visibility="collapsed")
+dark = hc3.toggle("🌙 Dark", value=False)
+
 # ───────────────────────── Theme + CSS ─────────────────────────
 THEMES = {
-    False: dict(bg="#FBF5EC", card="#FFFFFF", ink="#3B2A20", muted="#7A6455",
-                acc="#B5651D", acc2="#2F7D6B", track="#EADCCB", line="#E6D5C0"),
-    True: dict(bg="#17110D", card="#241A14", ink="#F3E7DA", muted="#B9A594",
-               acc="#E0A060", acc2="#5CC4A8", track="#3A2B20", line="#3A2B20"),
+    False: dict(bg="#EEF1F6", card="#FFFFFF", ink="#14121F", muted="#6B6880", acc="#8B78F5", acc2="#7ED957",
+                track="#E3E0F5", line="#E1E4EC", lav="#D2C8FF", mint="#CBF7B0", peach="#F9CDB0", btn="#111111", btntxt="#FFFFFF"),
+    True: dict(bg="#12111A", card="#1D1B2B", ink="#F4F2FF", muted="#A9A5C4", acc="#A99BFF", acc2="#8EE36B",
+               track="#2C2940", line="#2C2940", lav="#3A3170", mint="#284A2B", peach="#5B3A2C", btn="#F4F2FF", btntxt="#12111A"),
 }
-t = THEMES[dark]
-root = ":root{" + "".join(f"--{k}:{v};" for k, v in t.items()) + "}"
-CSS = """
-.stApp{background:radial-gradient(circle at 15% 0%,color-mix(in srgb,var(--acc) 14%,var(--bg)),var(--bg) 55%);}
+root = ":root{" + "".join(f"--{k}:{v};" for k, v in THEMES[dark].items()) + "}"
+CSS = """@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap');
+html,body,.stApp,button,input,textarea{font-family:'Outfit',system-ui,sans-serif!important;}
+html,body,.stApp{font-size:18px;}
+.stApp{background:var(--bg);}
 .stApp,.stApp p,.stApp label,.stApp span,.stApp li,.stApp h1,.stApp h2,.stApp h3,.stApp h4,
 [data-testid="stMarkdownContainer"]{color:var(--ink);}
-section[data-testid="stSidebar"]{background:var(--card);}
+.block-container{max-width:1080px;padding-top:1.6rem;}
 header[data-testid="stHeader"]{background:transparent;}
+section[data-testid="stSidebar"]{background:var(--card);}
+.brand{font-size:2rem;font-weight:800;letter-spacing:-.5px;} .brand span{color:var(--acc);}
 input,textarea,div[data-baseweb="select"]>div,div[data-baseweb="input"],div[data-baseweb="base-input"]{
   background:var(--card)!important;color:var(--ink)!important;border-color:var(--line)!important;}
+input,div[data-baseweb="select"]>div{min-height:58px!important;font-size:1.1rem!important;border-radius:18px!important;}
 div[data-baseweb="popover"] *{background:var(--card);color:var(--ink);}
-[data-testid="stExpander"],[data-testid="stForm"]{background:var(--card);border:1px solid var(--line)!important;border-radius:16px;}
-button[kind],button[data-testid^="stBaseButton"]{border-radius:12px!important;border:1px solid var(--line)!important;
-  background:var(--card)!important;color:var(--ink)!important;}
-button[data-testid="stBaseButton-primary"]{background:var(--acc)!important;color:#fff!important;border:none!important;}
-button[role="tab"] p{font-weight:600;}
-.hero{padding:26px 28px;border-radius:24px;color:#fff!important;margin-bottom:14px;
-  background:linear-gradient(120deg,#6B3A1E,#B5651D 55%,#E0A060);box-shadow:0 10px 30px rgba(107,58,30,.25);}
-.hero h1,.hero p{color:#fff!important;margin:0;}
-.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px 20px;margin-bottom:12px;}
-.muted{color:var(--muted)!important;font-size:.9rem;}
-.calc{font-family:ui-monospace,Menlo,monospace;font-size:.92rem;line-height:1.7;}
-.calc b{color:var(--acc);}
-.ring{--p:0;width:190px;height:190px;border-radius:50%;margin:auto;display:grid;place-items:center;
-  background:conic-gradient(var(--acc) calc(var(--p)*1%),var(--track) 0);position:relative;transition:.6s;}
+[data-testid="stWidgetLabel"] p{font-size:1.05rem!important;font-weight:600;}
+[data-testid="stExpander"],[data-testid="stForm"]{background:var(--card);border:none!important;border-radius:24px;}
+.card{background:var(--card);border-radius:28px;padding:20px 24px;margin-bottom:14px;}
+.muted{color:var(--muted)!important;font-size:.92rem;}
+/* pill tabs, pill buttons */
+div[data-baseweb="tab-list"]{gap:10px;border:none;} div[data-baseweb="tab-highlight"],div[data-baseweb="tab-border"]{display:none;}
+button[role="tab"]{background:var(--card);border-radius:40px;padding:10px 22px;height:auto;}
+button[role="tab"] p{font-weight:600;font-size:1rem;}
+button[role="tab"][aria-selected="true"]{background:var(--btn)!important;}
+button[role="tab"][aria-selected="true"] p{color:var(--btntxt)!important;}
+button[data-testid^="stBaseButton"]{min-height:56px;font-size:1.05rem;padding:0 26px;border-radius:40px!important;
+  border:none!important;background:var(--card)!important;color:var(--ink)!important;}
+button[data-testid="stBaseButton-primary"]{background:var(--btn)!important;}
+button[data-testid="stBaseButton-primary"] p{color:var(--btntxt)!important;font-weight:600;}
+/* option cards (radio) */
+div[role="radiogroup"]{gap:10px;}
+div[role="radiogroup"] label{background:var(--card);border:2px solid transparent;border-radius:22px;padding:14px 20px;
+  flex:1 1 170px;cursor:pointer;transition:.15s;}
+div[role="radiogroup"] label:hover{border-color:var(--acc);}
+div[role="radiogroup"] label:has(input:checked){border-color:var(--ink);background:var(--lav);}
+div[role="radiogroup"] label p{font-size:1.08rem!important;}
+.q{font-size:2rem;font-weight:700;margin:6px 0 16px;letter-spacing:-.5px;}
+/* pastel tones */
+.t0{--tone:var(--lav);} .t1{--tone:var(--mint);} .t2{--tone:var(--peach);}
+/* meal circles */
+.st-key-meals button{min-height:118px;border-radius:34px!important;border:3px solid transparent!important;line-height:1.3;}
+.st-key-meal_Breakfast button{background:var(--peach)!important;} .st-key-meal_Lunch button{background:var(--mint)!important;}
+.st-key-meal_Dinner button{background:var(--lav)!important;} .st-key-meal_Snacks button{background:var(--peach)!important;}
+[class*="st-key-meal_"][class*="_on"] button{border-color:var(--ink)!important;}
+.st-key-meals button p{color:#14121F!important;}
+.st-key-recent button{min-height:54px;}
+/* recipe-style food card */
+.fc{position:relative;min-height:250px;border-radius:38px;padding:26px;background:var(--tone);overflow:hidden;}
+.fc .blob{position:absolute;right:-50px;bottom:24px;width:230px;height:230px;border-radius:48px;transform:rotate(18deg);
+  background:color-mix(in srgb,var(--tone) 86%,var(--ink));opacity:.45;}
+.fc .dish{position:absolute;right:-34px;bottom:60px;width:185px;height:185px;border-radius:50%;overflow:hidden;
+  display:grid;place-items:center;font-size:5rem;background:rgba(255,255,255,.55);box-shadow:0 16px 34px rgba(0,0,0,.2);}
+.fc .dish img{width:100%;height:100%;object-fit:cover;display:block;}
+.fc .ttl{font-size:1.6rem;font-weight:700;line-height:1.1;max-width:56%;letter-spacing:-.4px;}
+.fc .meta{margin-top:12px;font-size:.95rem;font-weight:500;max-width:56%;}
+.fc .kc{position:absolute;right:20px;top:20px;width:62px;height:62px;border-radius:50%;background:rgba(255,255,255,.6);
+  display:grid;place-items:center;text-align:center;font-weight:700;line-height:1;color:#14121F;}
+.fc .kc small{display:block;font-size:.6rem;font-weight:500;}
+.fc .go{position:absolute;right:30px;bottom:28px;width:46px;height:46px;border-radius:50%;background:#111;color:#fff;
+  display:grid;place-items:center;font-size:1.6rem;z-index:5;pointer-events:none;}
+.fc.big{min-height:330px;} .fc.big .dish{width:250px;height:250px;bottom:40px;right:-20px;}
+.fc.big .ttl,.fc.big .meta{max-width:50%;} .fc.big .ttl{font-size:2.2rem;}
+[class*="st-key-fc_"]{position:relative;margin-bottom:10px;}
+[class*="st-key-fc_"] .stButton{position:absolute;left:22px;right:22px;bottom:22px;z-index:3;}
+[class*="st-key-fc_"] button{width:100%;min-height:54px;justify-content:flex-start;padding-left:24px;
+  background:rgba(255,255,255,.6)!important;}
+[class*="st-key-fc_"] button p{color:#14121F!important;font-weight:600;}
+/* stat cards */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:14px 0;}
+.stat{border-radius:30px;padding:20px 24px;background:var(--tone);}
+.stat b{display:block;font-size:2.1rem;font-weight:700;line-height:1.15;}
+.stat span{font-size:.92rem;color:var(--ink);opacity:.75;}
+.stat .mbar{background:rgba(255,255,255,.55);margin:8px 0 6px;} .stat .mbar i{background:#111;}
+.hero2{border-radius:40px;padding:30px;background:var(--lav);display:flex;gap:30px;align-items:center;flex-wrap:wrap;margin-bottom:6px;}
+.hero2 .ttl2{font-size:2rem;font-weight:700;letter-spacing:-.5px;line-height:1.1;}
+.ring{--p:0;width:190px;height:190px;border-radius:50%;display:grid;place-items:center;
+  background:conic-gradient(#111 calc(var(--p)*1%),rgba(255,255,255,.6) 0);position:relative;transition:.6s;}
 .ring:before{content:"";position:absolute;inset:16px;border-radius:50%;background:var(--card);}
-.ring div{position:relative;text-align:center;} .ring b{font-size:2rem;display:block;color:var(--ink);}
-.ring small{color:var(--muted);}
-.mrow{margin:10px 0;} .mrow .top{display:flex;justify-content:space-between;font-size:.9rem;}
-.mbar{height:12px;border-radius:8px;background:var(--track);overflow:hidden;margin-top:4px;}
-.mbar i{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,var(--acc),var(--acc2));}
-.trend{position:relative;height:190px;display:flex;align-items:flex-end;gap:10px;margin:8px 0 30px;
-  border-bottom:2px solid var(--line);}
+.ring div{position:relative;text-align:center;} .ring b{font-size:2.2rem;display:block;color:var(--ink);} .ring small{color:var(--muted);}
+.mbar{height:12px;border-radius:8px;background:var(--track);overflow:hidden;} .mbar i{display:block;height:100%;border-radius:8px;background:var(--acc);}
+.calc{font-family:ui-monospace,Menlo,monospace;font-size:.92rem;line-height:1.75;} .calc b{color:var(--acc);}
+.trend{position:relative;height:200px;display:flex;align-items:flex-end;gap:12px;margin:10px 0 32px;border-bottom:2px solid var(--line);}
 .bcol{position:relative;flex:1;height:100%;display:flex;align-items:flex-end;justify-content:center;}
-.bar{width:70%;border-radius:10px 10px 0 0;background:linear-gradient(180deg,var(--acc),var(--acc2));
-  min-height:2px;text-align:center;font-size:.7rem;color:#fff;overflow:hidden;}
-.bcol small{position:absolute;bottom:-22px;color:var(--muted);}
-.tline{position:absolute;left:0;right:0;border-top:2px dashed var(--acc);z-index:2;}
-.tline span{position:absolute;right:0;top:-18px;font-size:.72rem;color:var(--acc);}
-.ftab{width:100%;border-collapse:collapse;font-size:.88rem;} .ftab th{color:var(--acc);text-align:left;}
-.ftab td,.ftab th{padding:6px 8px;border-bottom:1px solid var(--line);}
-.tip{border-left:5px solid var(--acc2);}
+.bar{width:72%;border-radius:14px 14px 0 0;background:var(--lav);min-height:3px;text-align:center;font-size:.72rem;
+  overflow:hidden;color:var(--ink);padding-top:4px;font-weight:600;}
+.bcol small{position:absolute;bottom:-24px;color:var(--muted);}
+.tline{position:absolute;left:0;right:0;border-top:2px dashed var(--ink);z-index:2;}
+.tline span{position:absolute;right:0;top:-20px;font-size:.74rem;color:var(--ink);font-weight:600;}
+.ftab{width:100%;border-collapse:collapse;font-size:.9rem;} .ftab th{color:var(--acc);text-align:left;}
+.ftab td,.ftab th{padding:7px 8px;border-bottom:1px solid var(--line);}
+.tip{background:var(--mint);border-radius:28px;padding:20px 24px;font-size:1.05rem;}
+@media(max-width:700px){.fc .ttl,.fc .meta{max-width:54%;}.fc .dish{width:150px;height:150px;}.brand{font-size:1.5rem;}}
 /* Coffee cup that fills as you scroll */
 #coffee-cup{position:fixed;right:22px;bottom:26px;width:84px;z-index:999;text-align:center;pointer-events:none;
   font:600 .75rem system-ui;color:var(--ink);}
@@ -267,25 +378,6 @@ button[role="tab"] p{font-weight:600;}
 #coffee-cup .box{position:relative;width:70px;margin:auto;}
 @keyframes wave{to{transform:translateX(-12%)}}
 @keyframes steam{0%{opacity:0;transform:translateY(8px) scaleY(.6)}50%{opacity:.5}100%{opacity:0;transform:translateY(-8px) scaleY(1.1)}}
-
-html,body,.stApp{font-size:18px;}
-.block-container{max-width:980px;padding-top:2rem;}
-input,div[data-baseweb="select"]>div{min-height:58px!important;font-size:1.15rem!important;border-radius:14px!important;}
-[data-testid="stWidgetLabel"] p{font-size:1.08rem!important;font-weight:600;}
-button[data-testid^="stBaseButton"]{min-height:56px;font-size:1.05rem;padding:0 24px;}
-div[role="radiogroup"]{gap:10px;}
-div[role="radiogroup"] label{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:14px 18px;
-  flex:1 1 180px;cursor:pointer;transition:.15s;}
-div[role="radiogroup"] label:hover{border-color:var(--acc);}
-div[role="radiogroup"] label:has(input:checked){border-color:var(--acc);background:color-mix(in srgb,var(--acc) 16%,var(--card));}
-div[role="radiogroup"] label p{font-size:1.1rem!important;}
-.q{font-size:1.9rem;font-weight:700;margin:6px 0 14px;}
-.sheet{display:flex;align-items:center;gap:18px;}
-.sheet .big{font-size:3.4rem;line-height:1;}
-.st-key-tiles button,.st-key-recent button{min-height:128px;border-radius:20px!important;white-space:normal;line-height:1.35;
-  border:2px solid var(--line)!important;transition:.15s;}
-.st-key-recent button{min-height:56px;border-radius:30px!important;}
-.st-key-tiles button:hover,.st-key-recent button:hover{border-color:var(--acc)!important;transform:translateY(-3px);}
 @media(max-width:700px){#coffee-cup{transform:scale(.7);transform-origin:bottom right;right:8px;bottom:8px;}}
 """
 st.markdown(f"<style>{root}{CSS}</style>", unsafe_allow_html=True)
@@ -310,11 +402,6 @@ if hasattr(st, "iframe"):
     st.iframe(CUP_JS, height=1)
 else:
     components.html(CUP_JS, height=0)
-
-# ───────────────────────── Header ─────────────────────────
-st.markdown('<div class="hero"><h1>☕ Chai &amp; Calories</h1>'
-            '<p>Track your desi meals in household portions. Scroll down and watch your cup fill up.</p></div>',
-            unsafe_allow_html=True)
 
 tab_p, tab_l, tab_d, tab_f = st.tabs(["👤 Profile", "🍽️ Food Log", "📊 Dashboard", "📖 Foods"])
 
@@ -410,6 +497,15 @@ def need_profile():
 
 
 # ───────────────────────── Food log ─────────────────────────
+def food_card(x, i, big=False):
+    u = photo(x)
+    dish = f'<img src="{esc(u)}" loading="lazy" alt="">' if u else emo(x["name"])
+    meta = (f'🕒 1 portion = {esc(x["portion"])} · {x["grams"]:.0f} g' if big else f'🕒 {esc(x["portion"])}')
+    return (f'<div class="fc t{i % 3}{" big" if big else ""}"><div class="blob"></div><div class="dish">{dish}</div>'
+            f'<div class="kc">{x["kcal"]:.0f}<small>kcal</small></div><div class="ttl">{esc(x["name"])}</div>'
+            f'<div class="meta">{meta}</div>{"" if big else "<div class=go>+</div>"}</div>')
+
+
 def pick_food(lbl):
     S.sel = lbl
 
@@ -418,15 +514,19 @@ def clear_sel():
     S.sel = None
 
 
+def set_meal(m):
+    S.meal = m
+
+
 def toggle_more():
     S.more = not S.more
 
 
 def add_entry():
     f = {label(x): x for x in all_foods()}[S.sel]
-    S.log.append(dict(id=uuid.uuid4().hex[:8], date=S.day.isoformat(), meal=S.meal_pick, name=f["name"],
+    S.log.append(dict(id=uuid.uuid4().hex[:8], date=S.day.isoformat(), meal=S.meal, name=f["name"],
                       portion=f["portion"], qty=S.portion_pick, kcal=f["kcal"], p=f["p"], c=f["c"], f=f["f"]))
-    S.last_meal, S.sel = S.meal_pick, None
+    S.sel = None
     st.toast("Added ✓")
 
 
@@ -442,43 +542,53 @@ def delete_entry(eid):
 
 with tab_l:
     if not need_profile():
-        st.markdown(f"#### Logging for **{day:%A, %d %b %Y}**")
+        entries = day_entries(day)
+        st.markdown(f'<div class="q">What did you eat, {day:%A}? 🍽️</div>', unsafe_allow_html=True)
+        with st.container(key="meals"):
+            for col, m in zip(st.columns(4), MEALS):
+                with col, st.container(key=f"meal_{m}" + ("_on" if S.meal == m else "")):
+                    kc = totals([e for e in entries if e["meal"] == m])["kcal"]
+                    st.button(f"{MEAL_ICON[m]}  \n**{m}**  \n{kc:.0f} kcal", key=f"pm_{m}", on_click=set_meal, args=(m,),
+                              width="stretch")
         foods = all_foods()
-        if S.sel:  # step 2: portions + meal
+        if S.sel:  # step 2: portions
             f = {label(x): x for x in foods}[S.sel]
-            st.markdown(f'<div class="card sheet"><div class="big">{emo(f["name"])}</div><div><b style="font-size:1.4rem">'
-                        f'{esc(f["name"])}</b><br><span class="muted">1 portion = {esc(f["portion"])} · {f["grams"]:.0f} g · '
-                        f'{f["kcal"]:.0f} kcal · P {f["p"]:g} · C {f["c"]:g} · F {f["f"]:g}</span></div></div>',
-                        unsafe_allow_html=True)
+            load_photos([f])
+            qty = S.get("portion_pick", 1)
+            st.markdown(food_card(f, 0, big=True), unsafe_allow_html=True)
+            st.markdown(f'<div class="stats"><div class="stat t1"><b>{f["kcal"] * qty:.0f}</b><span>Calories</span></div>'
+                        f'<div class="stat t0"><b>{f["p"] * qty:.1f} g</b><span>Protein</span></div>'
+                        f'<div class="stat t2"><b>{f["c"] * qty:.1f} g</b><span>Carbs</span></div>'
+                        f'<div class="stat t1"><b>{f["f"] * qty:.1f} g</b><span>Fat</span></div></div>', unsafe_allow_html=True)
             st.radio("How many portions?", [0.5, 1, 1.5, 2, 3], index=1, horizontal=True, key="portion_pick",
                      format_func=lambda x: f"{x:g}")
-            st.radio("Which meal?", MEALS, index=MEALS.index(S.get("last_meal", "Breakfast")), horizontal=True,
-                     key="meal_pick", format_func=lambda m: f"{MEAL_ICON[m]} {m}")
-            c1, c2, _ = st.columns([1.6, 1, 2])
-            c1.button("➕ Add to my log", type="primary", on_click=add_entry)
-            c2.button("Cancel", on_click=clear_sel)
-        else:  # step 1: tap a food tile
-            q = st.text_input("🔍 Search food", placeholder="roti, biryani, daal...", key="q")
+            c1, c2, _ = st.columns([1.8, 1, 1.4])
+            c1.button(f"➕ Add to {S.meal}", type="primary", on_click=add_entry, width="stretch")
+            c2.button("Cancel", on_click=clear_sel, width="stretch")
+        else:  # step 1: tap a food card
+            q = st.text_input("Search", placeholder="🔍  Search roti, biryani, daal...", key="q", label_visibility="collapsed")
             by_name = {x["name"]: x for x in foods}
-            recent = list(dict.fromkeys(e["name"] for e in reversed(S.log) if e["name"] in by_name))[:5]
+            recent = list(dict.fromkeys(e["name"] for e in reversed(S.log) if e["name"] in by_name))[:4]
             if recent and not q:
-                st.caption("Recent")
                 with st.container(key="recent"):
                     for col, nm in zip(st.columns(len(recent)), recent):
-                        col.button(f"{emo(nm)} {nm}", key=f"r{nm}", on_click=pick_food, args=(label(by_name[nm]),))
+                        col.button(f"{emo(nm)} {nm}", key=f"r{nm}", on_click=pick_food, args=(label(by_name[nm]),),
+                                   width="stretch")
             hits = [x for x in foods if q.lower().strip() in x["name"].lower()]
-            shown = hits if (S.more or q) else hits[:16]
-            st.caption("Tap a food to add it" if hits else "No match yet. You can add your own in the Foods tab.")
-            with st.container(key="tiles"):
-                for i in range(0, len(shown), 4):
-                    for col, x in zip(st.columns(4), shown[i:i + 4]):
-                        col.button(f"{emo(x['name'])}  \n**{x['name']}**  \n{x['portion']}", key=f"t{x['name']}",
-                                   on_click=pick_food, args=(label(x),), use_container_width=True)
-            if not q and len(hits) > 16:
+            shown = hits if (S.more or q) else hits[:12]
+            if not hits:
+                st.caption("No match yet. You can add your own food in the Foods tab.")
+            with st.spinner("Loading photos..."):
+                load_photos(shown)
+            for i in range(0, len(shown), 2):
+                for col, (j, x) in zip(st.columns(2), enumerate(shown[i:i + 2], start=i)):
+                    with col, st.container(key=f"fc_{j}"):
+                        st.markdown(food_card(x, j), unsafe_allow_html=True)
+                        st.button(f"Add to {S.meal}", key=f"t{j}", on_click=pick_food, args=(label(x),))
+            if not q and len(hits) > 12:
                 st.button("Show fewer ▴" if S.more else "Show all foods ▾", on_click=toggle_more)
 
-        st.markdown("---")
-        entries = day_entries(day)
+        st.markdown('<div class="q" style="margin-top:28px">Your day</div>', unsafe_allow_html=True)
         for m in MEALS:
             items = [e for e in entries if e["meal"] == m]
             st.markdown(f"**{MEAL_ICON[m]} {m}** · {totals(items)['kcal']:.0f} kcal")
@@ -499,23 +609,19 @@ with tab_d:
         tot = totals(day_entries(day))
         left = target - tot["kcal"]
         pct = min(100, tot["kcal"] / target * 100)
-        c1, c2 = st.columns([1, 1.4])
-        with c1:
-            msg = f"{abs(left):.0f}" if left >= 0 else f"+{abs(left):.0f}"
-            sub = "kcal left" if left >= 0 else "kcal above target"
-            st.markdown(f'<div class="card"><div class="ring" style="--p:{pct:.0f}"><div><b>{msg}</b>'
-                        f'<small>{sub}</small></div></div><p class="muted" style="text-align:center;margin-top:12px">'
-                        f'{tot["kcal"]:.0f} eaten of {target:.0f} kcal</p></div>', unsafe_allow_html=True)
-            if left < 0:
-                st.caption("A little extra is perfectly normal. Tomorrow is a fresh start 💛")
-        with c2:
-            rows = ""
-            for k, name in (("p", "Protein"), ("c", "Carbs"), ("f", "Fat")):
-                goal_g = target * SPLIT[k] / KCAL_PER_G[k]
-                w = min(100, tot[k] / goal_g * 100)
-                rows += (f'<div class="mrow"><div class="top"><span>{name}</span><span>{tot[k]:.0f} / {goal_g:.0f} g'
-                         f'</span></div><div class="mbar"><i style="width:{w:.0f}%"></i></div></div>')
-            st.markdown(f'<div class="card"><b>Macros today</b>{rows}</div>', unsafe_allow_html=True)
+        sub = "kcal left" if left >= 0 else "kcal above target"
+        note = "You're on a lovely track today." if left >= 0 else "A little extra is perfectly normal. Tomorrow is a fresh start 💛"
+        st.markdown(f'<div class="hero2"><div class="ring" style="--p:{pct:.0f}"><div><b>{abs(left):.0f}</b>'
+                    f'<small>{sub}</small></div></div><div><div class="ttl2">Today,<br>{day:%d %b}</div>'
+                    f'<div class="meta" style="margin-top:10px">{tot["kcal"]:.0f} eaten of {target:.0f} kcal<br>{note}</div></div></div>',
+                    unsafe_allow_html=True)
+        cards = ""
+        for k, name, tone in (("p", "Protein", "t0"), ("c", "Carbs", "t2"), ("f", "Fat", "t1")):
+            goal_g = target * SPLIT[k] / KCAL_PER_G[k]
+            w = min(100, tot[k] / goal_g * 100)
+            cards += (f'<div class="stat {tone}"><span>{name}</span><b>{tot[k]:.0f} g</b>'
+                      f'<div class="mbar"><i style="width:{w:.0f}%"></i></div><span>goal {goal_g:.0f} g</span></div>')
+        st.markdown(f'<div class="stats">{cards}</div>', unsafe_allow_html=True)
 
         days = [(day - dt.timedelta(days=i)) for i in range(6, -1, -1)]
         vals = [(d, totals(day_entries(d))["kcal"]) for d in days]
@@ -526,14 +632,14 @@ with tab_d:
                     f'style="bottom:{target / top * 100:.0f}%"><span>target {target:.0f}</span></div>{bars}</div></div>',
                     unsafe_allow_html=True)
 
-        if st.button("✨ Get my friendly daily tip"):
+        if st.button("✨ Generate my daily tip", type="primary"):
             summ = (f"Target {target:.0f} kcal. Eaten {tot['kcal']:.0f} kcal; protein {tot['p']:.0f} g, "
                     f"carbs {tot['c']:.0f} g, fat {tot['f']:.0f} g. Foods: "
                     + ", ".join(e["name"] for e in day_entries(day)) + ". Goal: " + S.profile["goal"])
-            with st.spinner("Brewing a tip..."):
+            with st.spinner("Cooking up a tip..."):
                 S.tip = coach_tip(summ)
         if S.tip:
-            st.markdown(f'<div class="card tip">{esc(S.tip)}</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="tip">{esc(S.tip)}</div>', unsafe_allow_html=True)
 
 # ───────────────────────── Food database + custom foods ─────────────────────────
 with tab_f:
@@ -541,6 +647,7 @@ with tab_f:
         with st.form("custom_food_form", clear_on_submit=True):
             n = st.text_input("Food name")
             pt = st.text_input("Household portion (e.g. 1 katori, 1 piece)")
+            ph = st.text_input("Photo link (optional, starts with https://)")
             g1, g2, g3, g4, g5 = st.columns(5)
             gr = g1.number_input("Grams", 1.0, 2000.0, 100.0)
             kc = g2.number_input("Calories", 0.0, 3000.0, 100.0)
@@ -550,6 +657,7 @@ with tab_f:
             if st.form_submit_button("Save food", type="primary"):
                 if n.strip() and kc > 0:
                     S.custom.append(dict(name=n.strip(), portion=pt.strip() or "1 portion", grams=gr,
+                                         img=ph.strip() if ph.strip().startswith("https://") else None,
                                          kcal=kc, p=pr, c=cb, f=ft_))
                     st.success("Saved. Find it in the food list with a ⭐")
                 else:
