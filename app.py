@@ -290,10 +290,14 @@ div[data-baseweb="popover"] *{background:var(--card);color:var(--ink);}
 .muted{color:var(--muted)!important;font-size:.92rem;}
 /* pill tabs, pill buttons */
 div[data-baseweb="tab-list"]{gap:10px;border:none;} div[data-baseweb="tab-highlight"],div[data-baseweb="tab-border"]{display:none;}
-button[role="tab"]{background:var(--card);border-radius:40px;padding:10px 22px;height:auto;}
-button[role="tab"] p{font-weight:600;font-size:1rem;}
-button[role="tab"][aria-selected="true"]{background:var(--btn)!important;}
-button[role="tab"][aria-selected="true"] p{color:var(--btntxt)!important;}
+[role="tab"]{background:var(--card);border-radius:40px;padding:10px 22px;height:auto;}
+[role="tablist"]{gap:10px;border:none!important;box-shadow:none!important;}
+[role="tablist"]::after,[role="tablist"]::before,[role="tab"]::after,[role="tab"]::before,.react-aria-SelectionIndicator{display:none!important;}
+[data-testid="stProgressBarTrack"]{background:var(--track)!important;height:10px!important;border-radius:10px!important;}
+[data-testid="stProgressBarTrack"]>div{background:var(--ink)!important;border-radius:10px!important;}
+[role="tab"] p{font-weight:600;font-size:1rem;}
+[role="tab"][aria-selected="true"]{background:var(--btn)!important;}
+[role="tab"][aria-selected="true"] p{color:var(--btntxt)!important;}
 button[data-testid^="stBaseButton"]{min-height:56px;font-size:1.05rem;padding:0 26px;border-radius:40px!important;
   border:none!important;background:var(--card)!important;color:var(--ink)!important;}
 button[data-testid="stBaseButton-primary"]{background:var(--btn)!important;}
@@ -301,7 +305,7 @@ button[data-testid="stBaseButton-primary"] p{color:var(--btntxt)!important;font-
 /* option cards (radio) */
 div[role="radiogroup"]{gap:10px;}
 div[role="radiogroup"] label{background:var(--card);border:2px solid transparent;border-radius:22px;padding:14px 20px;
-  flex:1 1 170px;cursor:pointer;transition:.15s;}
+  flex:1 1 auto;min-width:170px;height:auto!important;min-height:0!important;aspect-ratio:auto!important;cursor:pointer;transition:.15s;}
 div[role="radiogroup"] label:hover{border-color:var(--acc);}
 div[role="radiogroup"] label:has(input:checked){border-color:var(--ink);background:var(--lav);}
 div[role="radiogroup"] label p{font-size:1.08rem!important;}
@@ -313,13 +317,14 @@ div[role="radiogroup"] label p{font-size:1.08rem!important;}
 .st-key-meal_Breakfast button{background:var(--peach)!important;} .st-key-meal_Lunch button{background:var(--mint)!important;}
 .st-key-meal_Dinner button{background:var(--lav)!important;} .st-key-meal_Snacks button{background:var(--peach)!important;}
 [class*="st-key-meal_"][class*="_on"] button{border-color:var(--ink)!important;}
-.st-key-meals button p{color:#14121F!important;}
+.st-key-meals button p{color:#14121F!important;font-size:1rem;}
+.st-key-meals button p::first-line{font-size:2.2rem;line-height:1.4;}
 .st-key-recent button{min-height:54px;}
 /* recipe-style food card */
-.fc{position:relative;min-height:250px;border-radius:38px;padding:26px;background:var(--tone);overflow:hidden;}
+.fc{position:relative;min-height:275px;border-radius:38px;padding:26px;background:var(--tone);overflow:hidden;}
 .fc .blob{position:absolute;right:-50px;bottom:24px;width:230px;height:230px;border-radius:48px;transform:rotate(18deg);
   background:color-mix(in srgb,var(--tone) 86%,var(--ink));opacity:.45;}
-.fc .dish{position:absolute;right:-34px;bottom:60px;width:185px;height:185px;border-radius:50%;overflow:hidden;
+.fc .dish{position:absolute;right:-30px;bottom:82px;width:170px;height:170px;border-radius:50%;overflow:hidden;
   display:grid;place-items:center;font-size:5rem;background:rgba(255,255,255,.55);box-shadow:0 16px 34px rgba(0,0,0,.2);}
 .fc .dish img{width:100%;height:100%;object-fit:cover;display:block;}
 .fc .ttl{font-size:1.6rem;font-weight:700;line-height:1.1;max-width:56%;letter-spacing:-.4px;}
@@ -329,13 +334,15 @@ div[role="radiogroup"] label p{font-size:1.08rem!important;}
 .fc .kc small{display:block;font-size:.6rem;font-weight:500;}
 .fc .go{position:absolute;right:30px;bottom:28px;width:46px;height:46px;border-radius:50%;background:#111;color:#fff;
   display:grid;place-items:center;font-size:1.6rem;z-index:5;pointer-events:none;}
-.fc.big{min-height:330px;} .fc.big .dish{width:250px;height:250px;bottom:40px;right:-20px;}
+.fc.big{min-height:290px;} .fc.big .dish{width:250px;height:250px;bottom:40px;right:-20px;}
 .fc.big .ttl,.fc.big .meta{max-width:50%;} .fc.big .ttl{font-size:2.2rem;}
 [class*="st-key-fc_"]{position:relative;margin-bottom:10px;}
-[class*="st-key-fc_"] .stButton{position:absolute;left:22px;right:22px;bottom:22px;z-index:3;}
+[class*="st-key-fc_"]>div:has(button){position:absolute!important;left:22px;right:22px;bottom:22px;z-index:3;width:auto!important;}
+[class*="st-key-fc_"] .stButton{width:100%!important;}
 [class*="st-key-fc_"] button{width:100%;min-height:54px;justify-content:flex-start;padding-left:24px;
   background:rgba(255,255,255,.6)!important;}
 [class*="st-key-fc_"] button p{color:#14121F!important;font-weight:600;}
+[class*="st-key-fc_"] button,[class*="st-key-fc_"] button>div{justify-content:flex-start!important;text-align:left;}
 /* stat cards */
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:14px 0;}
 .stat{border-radius:30px;padding:20px 24px;background:var(--tone);}
@@ -482,7 +489,7 @@ with tab_p:
     if step > 0:
         n1.button("← Back", on_click=nav, args=(-1,), key="back")
     if step < 4:
-        n2.button("See my target ✨" if step == 3 else "Next →", type="primary", on_click=nav, args=(1,),
+        (n2 if step > 0 else n1).button("See my target ✨" if step == 3 else "Next →", type="primary", on_click=nav, args=(1,),
                   disabled=not ok, key="next")
 
 
@@ -500,9 +507,9 @@ def need_profile():
 def food_card(x, i, big=False):
     u = photo(x)
     dish = f'<img src="{esc(u)}" loading="lazy" alt="">' if u else emo(x["name"])
-    meta = (f'🕒 1 portion = {esc(x["portion"])} · {x["grams"]:.0f} g' if big else f'🕒 {esc(x["portion"])}')
+    meta = (f'🕒 1 portion = {esc(x["portion"])} · {x["grams"]:.0f} g' if big else f'🕒 {esc(x["portion"])}<br><b>🔥 {x["kcal"]:.0f} kcal</b>')
     return (f'<div class="fc t{i % 3}{" big" if big else ""}"><div class="blob"></div><div class="dish">{dish}</div>'
-            f'<div class="kc">{x["kcal"]:.0f}<small>kcal</small></div><div class="ttl">{esc(x["name"])}</div>'
+            f'<div class="ttl">{esc(x["name"])}</div>'
             f'<div class="meta">{meta}</div>{"" if big else "<div class=go>+</div>"}</div>')
 
 
